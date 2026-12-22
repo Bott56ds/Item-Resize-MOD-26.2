@@ -1,1 +1,30 @@
-
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 25 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 9.5.1 }
+      - run: gradle build
+      - name: Check totem pop hook
+        run: |
+          C=net/minecraft/client/renderer/ScreenEffectRenderer
+          JAR=""
+          for j in $(find ~/.gradle . -name '*.jar'); do
+            if unzip -l "$j" 2>/dev/null | grep "$C.class" >/dev/null; then JAR="$j"; break; fi
+          done
+          test -n "$JAR" || { echo "Minecraft jar not found"; exit 1; }
+          javap -p -c -classpath "$JAR" ${C//\//.} > renderer.txt
+          awk '/ItemActivationAnimation\(.*\);$/{f=1} f&&/^$/{exit} f' renderer.txt > method.txt
+          if ! grep -E '(submit|render)ItemActivationAnimation' method.txt >/dev/null || ! grep 'PoseStack.scale:(FFF)V' method.txt >/dev/null; then
+            echo "Totem pop hook does not match this version. Send this log:"
+            javap -p -classpath "$JAR" ${C//\//.}
+            cat method.txt
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with: { name: itemsize-jar, path: build/libs/*.jar }
